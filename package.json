@@ -1,0 +1,44 @@
+{
+  "name": "webhook-pipeline",
+  "version": "1.0.0",
+  "description": "Full-stack webhook processing pipeline with FCM notifications",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "worker": "node worker.js",
+    "worker:dev": "NODE_ENV=development node worker.js",
+    "worker:debug": "node utils/worker-debug.js",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "docker:build": "docker build -t webhook-pipeline .",
+    "docker:run": "docker-compose up -d",
+    "docker:stop": "docker-compose down",
+    "redis:start": "docker run -d -p 6379:6379 --name webhook-redis redis:alpine",
+    "redis:stop": "docker stop webhook-redis && docker rm webhook-redis",
+    "full:start": "concurrently \"npm run dev\" \"npm run worker\"",
+    "logs": "docker-compose logs -f"
+  },
+  "dependencies": {
+    "dotenv": "^16.0.0",
+    "firebase-admin": "^12.0.0",
+    "next": "^14.0.0",
+    "react": "^18.0.0",
+    "react-dom": "^18.0.0",
+    "redis": "^4.6.0"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.0.0",
+    "@types/react": "^18.0.0",
+    "@types/react-dom": "^18.0.0",
+    "autoprefixer": "^10.4.21",
+    "concurrently": "^8.0.0",
+    "eslint": "^8.0.0",
+    "eslint-config-next": "^14.0.0",
+    "jest": "^29.0.0",
+    "postcss": "^8.5.6",
+    "tailwindcss": "^4.1.13"
+  }
+}

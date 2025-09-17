@@ -1,0 +1,152 @@
+name: Test Pipeline
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    strategy:
+      matrix:
+        node-version: [18.x, 20.x]
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+
+    - name: Use Node.js ${{ matrix.node-version }}
+      uses: actions/setup-node@v3
+      with:
+        node-version: ${{ matrix.node-version }}
+        cache: 'npm'
+
+    - name: Install dependencies
+      run: npm ci
+
+    - name: Run linting
+      run: npm run lint
+
+    - name: Run tests
+      run: npm test
+      env:
+        REDIS_URL: redis://localhost:6379
+        WEBHOOK_SECRET: test-secret-key
+        FCM_DRY_RUN: true
+
+    - name: Upload coverage reports
+      uses: codecov/codecov-action@v3
+      if: matrix.node-version == '18.x'
+
+  build:
+    runs-on: ubuntu-latest
+    needs: test
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+
+    - name: Use Node.js 18.x
+      uses: actions/setup-node@v3
+      with:
+        node-version: 18.x
+        cache: 'npm'
+
+    - name: Install dependencies
+      run: npm ci
+
+    - name: Build application
+      run: npm run build
+      env:
+        WEBHOOK_SECRET: test-secret
+        REDIS_URL: redis://localhost:6379
+
+    - name: Test Docker build
+      run: |
+        docker build -t webhook-pipeline .
+        docker run --rm webhook-pipeline npm --version
+
+  integration-test:
+    runs-on: ubuntu-latest
+    needs: build
+    
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+
+    - name: Use Node.js 18.x
+      uses: actions/setup-node@v3
+      with:
+        node-version: 18.x
+        cache: 'npm'
+
+    - name: Install dependencies
+      run: npm ci
+
+    - name: Build application
+      run: npm run build
+      env:
+        WEBHOOK_SECRET: test-secret-key
+        REDIS_URL: redis://localhost:6379
+        FCM_DRY_RUN: true
+
+    - name: Start application
+      run: |
+        npm start &
+        APP_PID=$!
+        echo "APP_PID=$APP_PID" >> $GITHUB_ENV
+      env:
+        WEBHOOK_SECRET: test-secret-key
+        REDIS_URL: redis://localhost:6379
+        FCM_DRY_RUN: true
+
+    - name: Wait for application to start
+      run: |
+        timeout 30 bash -c 'until curl -f http://localhost:3000/api/health; do sleep 1; done'
+
+    - name: Run integration tests
+      run: |
+        # Test health endpoint
+        curl -f http://localhost:3000/api/health
+        
+        # Test metrics endpoint
+        curl -f http://localhost:3000/api/metrics
+        
+        # Test webhook endpoint with valid signature
+        PAYLOAD='{"event_id":"evt_ci_test","type":"order.created","data":{"order_id":"ord_123","userId":"user_42","amount":1599}}'
+        TIMESTAMP=$(date +%s)
+        SIGNATURE=$(echo -n "$PAYLOAD" | openssl dgst -sha256 -hmac "test-secret-key" -hex | cut -d' ' -f2)
+        
+        curl -X POST http://localhost:3000/api/webhook/order.created \
+          -H "Content-Type: application/json" \
+          -H "X-Signature: $SIGNATURE" \
+          -H "X-Timestamp: $TIMESTAMP" \
+          -d "$PAYLOAD" \
+          -f
+
+    - name: Cleanup
+      if: always()
+      run: |
+        if [ ! -z "$APP_PID" ]; then
+          kill $APP_PID || true
+        fi
